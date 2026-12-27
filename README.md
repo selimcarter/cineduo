@@ -6,6 +6,7 @@ Site pour regarder films et séries à deux, à distance : partage d'écran (Net
 
 - **Salons à 2 personnes** : créez un salon et partagez le lien. Le dernier salon est mémorisé : en rouvrant l'appli, « Rejoindre en tant que… » suffit (un code choisi à la main, ex. `NOUS2`, sert de salon permanent).
 - **Partage d'écran** (Netflix, Prime Video, ou n'importe quel site) : une seule personne partage son onglet, l'autre regarde en direct sans rien installer ni avoir de compte. Image 720p dès le départ, son du film en stéréo, réglage du décalage son/image côté spectateur (bouton 🔊, aussi en plein écran).
+- **Qualité du partage** : Économie (480p, moins de quota Metered), Normale (720p) ou Haute (1080p, seulement en connexion directe et rapide). Une pastille 🟢🟠🔴 indique à celui qui partage ce que l'autre voit réellement.
 - **YouTube** : lecture, pause et position synchronisées automatiquement ; une personne qui arrive reprend la vidéo au même endroit.
 - **Caméra** : bulle déplaçable et redimensionnable, visible aussi en plein écran.
 - **Chat** : messages en temps réel, historique conservé sur l'appareil (100 derniers messages par salon).

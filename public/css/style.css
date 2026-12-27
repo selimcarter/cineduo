@@ -455,6 +455,41 @@ button.primary:hover { filter: brightness(1.08); box-shadow: 0 14px 30px -8px rg
    direct / raison de degradation) affiche pendant un partage d'ecran :
    permet de verifier objectivement l'effet d'un reglage reseau plutot que
    de deviner, lisible directement a l'ecran (utile sur mobile). */
+/* Qualite recue par l'autre personne, chez celui qui partage. */
+.peer-quality {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 6;
+  max-width: calc(100% - 72px); /* laisse la place au bouton plein ecran */
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(10, 11, 16, 0.75);
+  color: #fff;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.share-quality {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--text-dim);
+}
+
+.share-quality select {
+  max-width: 100%;
+  padding: 8px 10px;
+  font-size: 16px; /* en dessous, iOS zoome sur la page */
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
 .screen-stats-overlay {
   position: absolute;
   bottom: 8px;

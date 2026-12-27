@@ -91,6 +91,7 @@
             <video id="screen-video-streaming" autoplay playsinline></video>
             <button type="button" class="fullscreen-btn" data-platform="streaming" data-i18n-title="fullscreen.enter" title="Plein ecran">⛶</button>
             <span class="screen-stats-overlay hidden" id="screen-stats-streaming"></span>
+            <span class="peer-quality hidden" id="peer-quality" role="status"></span>
           </div>
           <div class="remote-request-controls hidden" id="remote-request-streaming">
             <button type="button" class="request-pause-btn" data-platform="streaming" data-i18n="share.requestPause">⏸ Demander une pause</button>
@@ -99,6 +100,14 @@
           <div class="screen-share-controls">
             <button class="share-screen-btn" data-platform="streaming" data-i18n="share.shareScreen">Partager mon ecran</button>
             <button class="stop-share-btn hidden" data-platform="streaming" data-i18n="share.stopShare">Arreter le partage</button>
+            <label class="share-quality">
+              <span data-i18n="share.quality">Qualite du partage</span>
+              <select id="share-quality-select">
+                <option value="eco" data-i18n="share.qualityEco">Economie (480p)</option>
+                <option value="normal" data-i18n="share.qualityNormal" selected>Normale (720p)</option>
+                <option value="high" data-i18n="share.qualityHigh">Haute (1080p si la connexion le permet)</option>
+              </select>
+            </label>
             <p class="hint" data-i18n="share.hintStreaming">Une seule personne clique ici (Netflix, Prime Video, ou n'importe quel autre site) : son ecran est diffuse en direct a l'autre personne, qui n'a rien a installer ni son propre compte.</p>
           </div>
         </div>

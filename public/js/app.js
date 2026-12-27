@@ -988,12 +988,12 @@ async function startScreenShare(platform) {
     return;
   }
   try {
-    // 720p (1080p a deja ete essaye : trop lourd pour la connexion) a 24 images
-    // par seconde, la cadence d'un film (15 saccadait).
+    // Definition selon la qualite choisie (voir captureSize), a 24 images par
+    // seconde, la cadence d'un film (15 saccadait).
     // Son : stereo et sans les traitements prevus pour la voix (annulation
     // d'echo, reduction de bruit, gain auto), qui degradent la musique d'un film.
     state.screenStream = await navigator.mediaDevices.getDisplayMedia({
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } },
+      video: { ...captureSize(), frameRate: { ideal: 24, max: 30 } },
       audio: { channelCount: 2, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
   } catch (e) {
@@ -1032,28 +1032,88 @@ function connectScreenToPeer(peerId) {
     const sender = pc.addTrack(track, state.screenStream);
     if (track.kind === 'video') {
       preferVp9(pc, sender);
-      limitVideoBitrate(sender, SCREEN_MAX_BITRATE, SCREEN_FULL);
+      applyScreenLevel(sender, shareQuality === 'eco' ? 'eco' : 'normal');
       startScreenStatsOverlay(pc, false);
     }
   });
   return pc;
 }
 
-// Debits maximum : le controle de congestion de WebRTC descend tout seul en
-// dessous si la connexion ne suit pas. Film : a 1,5 Mbps une scene chargee
-// faisait sauter la plupart des images ; 2,5 Mbps laisse de la marge (~1,1 Go/h
-// maximum sur le quota Metered, seulement en passant par le relais).
 // Camera : sans plafond elle prenait 1,7 Mbps, donc presque autant que le film,
 // sur la meme connexion ; 300 kbps suffisent a une petite bulle.
-const SCREEN_MAX_BITRATE = 2500000;
 const CAMERA_MAX_BITRATE = 300000;
 
-// Le film garde toujours une definition choisie ici (sous-titres lisibles) : si
-// le reseau faiblit, ce sont des images par seconde qui sautent. Laisse libre
+// Niveaux d'image du film. Les debits sont des maximums : le controle de
+// congestion de WebRTC descend tout seul en dessous si la connexion ne suit pas
+// (a 1,5 Mbps une scene chargee en 720p faisait sauter la plupart des images).
+// La definition, elle, est toujours choisie ici (sous-titres lisibles) : si le
+// reseau faiblit, ce sont des images par seconde qui sautent. Laisse libre
 // ('maintain-framerate'), le navigateur tombait a 480x270, voire 300x138.
-// Reseau faible : 854x480 (voir startScreenStatsOverlay).
-const SCREEN_FULL = { degradationPreference: 'maintain-resolution', scaleResolutionDownBy: 1 };
-const SCREEN_REDUCED = { degradationPreference: 'maintain-resolution', scaleResolutionDownBy: 1.5 };
+const SCREEN_LEVELS = {
+  eco: { width: 854, maxBitrate: 800000 },
+  low: { width: 854, maxBitrate: 2500000 }, // reseau faible, remonte tout seul
+  normal: { width: 1280, maxBitrate: 2500000 }, // ~1,1 Go/h maximum
+  high: { width: 1920, maxBitrate: 5000000 },
+};
+
+// Qualite choisie par celui qui partage, memorisee sur l'appareil. 'high' part
+// de 'normal' et ne monte que si la connexion est directe (le relais Metered a
+// un quota) et assez rapide : voir nextScreenLevel.
+const SHARE_QUALITY_KEY = 'watchTogetherShareQuality';
+const shareQualitySelect = document.getElementById('share-quality-select');
+let shareQuality = 'normal';
+try {
+  const saved = localStorage.getItem(SHARE_QUALITY_KEY);
+  if (['eco', 'normal', 'high'].includes(saved)) shareQuality = saved;
+} catch (e) { /* stockage bloque : qualite normale */ }
+shareQualitySelect.value = shareQuality;
+shareQualitySelect.addEventListener('change', () => {
+  shareQuality = shareQualitySelect.value;
+  try { localStorage.setItem(SHARE_QUALITY_KEY, shareQuality); } catch (e) { /* ignore */ }
+  const track = state.screenStream && state.screenStream.getVideoTracks()[0];
+  if (track) {
+    track.applyConstraints({ ...captureSize(), frameRate: { ideal: 24, max: 30 } })
+      .catch((e) => debugLog('applyConstraints (partage) refuse', e));
+  }
+});
+
+function captureSize() {
+  return shareQuality === 'high'
+    ? { width: { ideal: 1920 }, height: { ideal: 1080 } }
+    : { width: { ideal: 1280 }, height: { ideal: 720 } };
+}
+
+function applyScreenLevel(sender, level) {
+  const { width, maxBitrate } = SCREEN_LEVELS[level];
+  const captured = sender.track.getSettings().width || width;
+  limitVideoBitrate(sender, maxBitrate, {
+    degradationPreference: 'maintain-resolution',
+    scaleResolutionDownBy: Math.max(1, captured / width),
+  });
+}
+
+// Niveau suivant selon la vitesse REELLE du reseau (estimee par le navigateur,
+// une mesure toutes les 2 s), pas selon les images sautees : une scene chargee
+// ou un saut dans le film en fait sauter quelques-unes meme sur une tres bonne
+// connexion. Un changement demande 5 mesures d'affilee (10 s) ; apres un echec
+// en 1080p on attend 1 min avant de reessayer, pour ne pas osciller.
+function nextScreenLevel(net, quality, availableKbps, relayed) {
+  if (quality === 'eco') return 'eco';
+  const base = net.level === 'eco' ? 'normal' : net.level;
+  if (base === 'high' && (quality !== 'high' || relayed)) return 'normal';
+  net.weak = availableKbps < (base === 'high' ? 2000 : 800) ? net.weak + 1 : 0;
+  net.strong = availableKbps > (base === 'low' ? 1200 : 3000) ? net.strong + 1 : 0;
+  if (base === 'high') {
+    if (net.weak < 5) return base;
+    net.highRetry = 30;
+    return 'normal';
+  }
+  if (base === 'normal') {
+    if (net.weak >= 5) return 'low';
+    return quality === 'high' && !relayed && net.strong >= net.highRetry ? 'high' : base;
+  }
+  return net.strong >= 5 ? 'normal' : base;
+}
 
 function limitVideoBitrate(sender, maxBitrate, { degradationPreference, scaleResolutionDownBy } = {}) {
   const params = sender.getParameters();
@@ -1212,14 +1272,53 @@ function stopScreenStatsOverlay() {
   screenStatsPrevSample = null;
   const el = document.getElementById('screen-stats-streaming');
   if (el) el.classList.add('hidden');
+  peerReport = null;
+  peerQualityPending = '';
+  peerQualityEl.textContent = '';
+  peerQualityEl.classList.add('hidden');
+}
+
+// ----- Pastille "ce que l'autre voit" (chez celui qui partage) -----
+// Notre propre apercu est toujours net : sans ce retour du spectateur, on ne
+// sait pas que l'image est mauvaise chez lui.
+const peerQualityEl = document.getElementById('peer-quality');
+const PEER_REPORT_MAX_AGE_MS = 7000; // page du spectateur en arriere-plan ou coupee : on ne pretend rien
+let peerReport = null;
+let peerQualityPending = '';
+socket.on('share-quality', (report) => { peerReport = { ...report, at: Date.now() }; });
+
+function peerQualityText(source, rtp, availableKbps) {
+  if (!peerReport || Date.now() - peerReport.at > PEER_REPORT_MAX_AGE_MS || !source || !source.width) return '';
+  const { width, fps, dropPct } = peerReport;
+  const sharpness = width / Math.min(source.width, 1280);
+  // Film en pause : la capture n'envoie presque plus d'images, c'est normal.
+  const smoothness = source.framesPerSecond >= 10 ? fps / source.framesPerSecond : 1;
+  const weakNetwork = availableKbps < 800;
+  const eco = shareQuality === 'eco';
+  const level = sharpness < 0.6 || smoothness < 0.4 ? 'bad'
+    : sharpness < 0.9 || smoothness < 0.75 || (weakNetwork && !eco) ? 'medium' : 'good';
+  if (level === 'good') return t('peerQuality.good');
+  let cause = 'network';
+  if (rtp.qualityLimitationReason === 'cpu') cause = 'computer';
+  else if (dropPct > 25) cause = 'device';
+  else if (eco && level === 'medium' && smoothness >= 0.75) cause = 'eco';
+  return `${t(`peerQuality.${level}`)} (${t(`peerQuality.${cause}`)})`;
+}
+
+// Ne change que si deux mesures d'affilee contredisent l'affichage (evite de clignoter).
+function renderPeerQuality(text) {
+  const shown = peerQualityEl.textContent;
+  if (text !== shown && peerQualityPending !== shown) peerQualityEl.textContent = text;
+  peerQualityPending = text;
+  peerQualityEl.classList.toggle('hidden', !peerQualityEl.textContent);
 }
 
 function startScreenStatsOverlay(pc, isRemote) {
   stopScreenStatsOverlay();
   const rtpType = isRemote ? 'inbound-rtp' : 'outbound-rtp';
-  let lowNetworkSamples = 0;
-  let goodNetworkSamples = 0;
-  let reduced = false;
+  const net = { level: shareQuality === 'eco' ? 'eco' : 'normal', weak: 0, strong: 0, highRetry: 5 };
+  let appliedWidth = 0;
+  let prevFrames = { received: 0, dropped: 0 };
 
   const update = async () => {
     let report;
@@ -1241,20 +1340,33 @@ function startScreenStatsOverlay(pc, isRemote) {
 
     const pair = candidatePairId && report.get(candidatePairId);
 
-    // Definition selon la vitesse REELLE du reseau (estimee par le navigateur),
-    // pas selon les images sautees : une scene chargee ou un saut dans le film
-    // en fait sauter quelques-unes meme sur une tres bonne connexion.
-    // < 0,8 Mbps pendant 10 s -> 480p ; > 1,2 Mbps pendant 10 s -> 720p.
-    const available = pair && pair.availableOutgoingBitrate;
-    if (!isRemote && typeof available === 'number') {
-      lowNetworkSamples = available < 800000 ? lowNetworkSamples + 1 : 0;
-      goodNetworkSamples = available > 1200000 ? goodNetworkSamples + 1 : 0;
-      if (reduced ? goodNetworkSamples >= 5 : lowNetworkSamples >= 5) {
-        reduced = !reduced;
-        const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
-        if (sender) limitVideoBitrate(sender, SCREEN_MAX_BITRATE, reduced ? SCREEN_REDUCED : SCREEN_FULL);
-        diag(reduced ? 'partage-definition-reduite' : 'partage-pleine-resolution', { reseauKbps: Math.round(available / 1000) });
+    const localCandidate = pair && pair.localCandidateId && report.get(pair.localCandidateId);
+    const remoteCandidate = pair && pair.remoteCandidateId && report.get(pair.remoteCandidateId);
+    const relayed = [localCandidate, remoteCandidate].some((c) => c && c.candidateType === 'relay');
+
+    if (isRemote) {
+      const received = (rtp.framesReceived || 0) - prevFrames.received;
+      const dropped = (rtp.framesDropped || 0) - prevFrames.dropped;
+      prevFrames = { received: rtp.framesReceived || 0, dropped: rtp.framesDropped || 0 };
+      if (rtp.frameWidth && !document.hidden) {
+        const dropPct = received > 0 ? Math.max(0, Math.round((dropped / received) * 100)) : 0;
+        socket.emit('share-quality', { width: rtp.frameWidth, fps: rtp.framesPerSecond || 0, dropPct });
       }
+    } else {
+      const available = pair && pair.availableOutgoingBitrate;
+      const availableKbps = typeof available === 'number' ? Math.round(available / 1000) : Infinity;
+      const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      const level = Number.isFinite(availableKbps) || shareQuality === 'eco'
+        ? nextScreenLevel(net, shareQuality, availableKbps, relayed) : net.level;
+      const capturedWidth = source && source.width;
+      // Aussi quand la capture change de taille (fenetre redimensionnee).
+      if (sender && (level !== net.level || (capturedWidth && capturedWidth !== appliedWidth))) {
+        if (level !== net.level) diag('partage-niveau', { niveau: level, reseauKbps: availableKbps });
+        applyScreenLevel(sender, level);
+        Object.assign(net, { level, weak: 0, strong: 0 });
+        appliedWidth = capturedWidth;
+      }
+      renderPeerQuality(peerQualityText(source, rtp, availableKbps));
     }
 
     let codecName = '';
@@ -1262,9 +1374,7 @@ function startScreenStatsOverlay(pc, isRemote) {
       codecName = (report.get(rtp.codecId).mimeType || '').split('/')[1] || '';
     }
 
-    let relay = '';
-    const localCandidate = pair && pair.localCandidateId && report.get(pair.localCandidateId);
-    if (localCandidate) relay = localCandidate.candidateType === 'relay' ? 'relais TURN' : 'direct';
+    const relay = localCandidate ? (relayed ? 'relais TURN' : 'direct') : '';
 
     const bytes = isRemote ? rtp.bytesReceived : rtp.bytesSent;
     let bitrateText = '...';

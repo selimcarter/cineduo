@@ -227,6 +227,20 @@ test('reactions : relayees aux deux, emoji inconnu ignore', async () => {
   assert.deepStrictEqual(recues.sort(), ['a:😂', 'b:😂']);
 });
 
+test('qualite recue : transmise a l autre seulement, valeurs invalides ignorees', async () => {
+  const a = connect();
+  const b = connect();
+  await join(a, 'QUAL1', 'alice-1234');
+  await join(b, 'QUAL1', 'bob-12345');
+  const recus = [];
+  a.on('share-quality', (q) => recus.push(q));
+  b.on('share-quality', () => recus.push('echo'));
+  b.emit('share-quality', { width: '<b>', fps: 24, dropPct: 0 });
+  b.emit('share-quality', { width: 1280, fps: 24, dropPct: 0, extra: 'x' });
+  await sleep(200);
+  assert.deepStrictEqual(recus, [{ width: 1280, fps: 24, dropPct: 0 }]);
+});
+
 test('GIF : envoye dans le chat aux deux, identifiant invalide ignore', async () => {
   const a = connect();
   const b = connect();

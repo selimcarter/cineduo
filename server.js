@@ -480,6 +480,12 @@ io.on('connection', (socket) => {
     socket.to(currentRoom).emit('screen-share-stopped');
   });
 
+  // Ce que le spectateur recoit reellement, affiche chez celui qui partage.
+  on('share-quality', ({ width, fps, dropPct }) => {
+    if (!currentRoom || ![width, fps, dropPct].every(isTime)) return;
+    socket.to(currentRoom).emit('share-quality', { width, fps, dropPct });
+  });
+
   on('screen-share-platform', ({ platform }) => {
     if (!currentRoom || !PLATFORMS.includes(platform)) return;
     socket.to(currentRoom).emit('screen-share-platform', { platform });
