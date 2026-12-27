@@ -771,7 +771,9 @@ function addLocalTracksToPeer(pc) {
   if (!state.localStream) return;
   const alreadySent = pc.getSenders().map((s) => s.track);
   state.localStream.getTracks().forEach((track) => {
-    if (!alreadySent.includes(track)) pc.addTrack(track, state.localStream);
+    if (alreadySent.includes(track)) return;
+    const sender = pc.addTrack(track, state.localStream);
+    if (track.kind === 'video') limitVideoBitrate(sender, CAMERA_MAX_BITRATE);
   });
 }
 
@@ -1029,30 +1031,49 @@ function connectScreenToPeer(peerId) {
   state.screenStream.getTracks().forEach((track) => {
     const sender = pc.addTrack(track, state.screenStream);
     if (track.kind === 'video') {
-      limitVideoBitrate(sender);
+      preferVp9(pc, sender);
+      limitVideoBitrate(sender, SCREEN_MAX_BITRATE, SCREEN_FULL);
       startScreenStatsOverlay(pc, false);
     }
   });
   return pc;
 }
 
-// Plafonne le debit encode. Ce n'est qu'un maximum : le controle de congestion
-// de WebRTC descend tout seul en dessous si la connexion ne suit pas. Mesure :
-// a 1,5 Mbps une scene chargee (changement de scene, saut dans le film) faisait
-// sauter la plupart des images ; 2,5 Mbps laisse de la marge. ~1,1 Go/h maximum
-// sur le quota Metered, et seulement quand la connexion passe par le relais.
-//
-// degradationPreference='maintain-resolution' : mesure faite, 'maintain-framerate'
-// demarrait en 320x180/480x270 et mettait ~25 s a remonter (voire restait
-// bloque en 300x138 en usage reel, image floue), alors que celui-ci tient
-// 1280x720 des la premiere seconde. Sur une connexion vraiment trop faible, le
-// repli vers 'maintain-framerate' est fait dans startScreenStatsOverlay.
-function limitVideoBitrate(sender, maxBitrate = 2500000, degradationPreference = 'maintain-resolution') {
+// Debits maximum : le controle de congestion de WebRTC descend tout seul en
+// dessous si la connexion ne suit pas. Film : a 1,5 Mbps une scene chargee
+// faisait sauter la plupart des images ; 2,5 Mbps laisse de la marge (~1,1 Go/h
+// maximum sur le quota Metered, seulement en passant par le relais).
+// Camera : sans plafond elle prenait 1,7 Mbps, donc presque autant que le film,
+// sur la meme connexion ; 300 kbps suffisent a une petite bulle.
+const SCREEN_MAX_BITRATE = 2500000;
+const CAMERA_MAX_BITRATE = 300000;
+
+// Le film garde toujours une definition choisie ici (sous-titres lisibles) : si
+// le reseau faiblit, ce sont des images par seconde qui sautent. Laisse libre
+// ('maintain-framerate'), le navigateur tombait a 480x270, voire 300x138.
+// Reseau faible : 854x480 (voir startScreenStatsOverlay).
+const SCREEN_FULL = { degradationPreference: 'maintain-resolution', scaleResolutionDownBy: 1 };
+const SCREEN_REDUCED = { degradationPreference: 'maintain-resolution', scaleResolutionDownBy: 1.5 };
+
+function limitVideoBitrate(sender, maxBitrate, { degradationPreference, scaleResolutionDownBy } = {}) {
   const params = sender.getParameters();
   if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
   params.encodings[0].maxBitrate = maxBitrate;
-  params.degradationPreference = degradationPreference;
+  if (scaleResolutionDownBy) params.encodings[0].scaleResolutionDownBy = scaleResolutionDownBy;
+  if (degradationPreference) params.degradationPreference = degradationPreference;
   sender.setParameters(params).catch((e) => debugLog('setParameters (bitrate) refuse', e));
+}
+
+// VP9 compresse mieux que VP8 (choix par defaut) : plus de details a debit egal.
+// Simple preference : si l'autre appareil ne le lit pas, un autre codec est pris.
+function preferVp9(pc, sender) {
+  const transceiver = pc.getTransceivers().find((tr) => tr.sender === sender);
+  if (!transceiver || !transceiver.setCodecPreferences || !RTCRtpReceiver.getCapabilities) return;
+  const { codecs } = RTCRtpReceiver.getCapabilities('video');
+  const isVp9 = (c) => /vp9/i.test(c.mimeType) && !/profile-id=[1-9]/.test(c.sdpFmtpLine || '');
+  try {
+    transceiver.setCodecPreferences([...codecs.filter(isVp9), ...codecs.filter((c) => !isVp9(c))]);
+  } catch (e) { debugLog('setCodecPreferences refuse', e); }
 }
 
 // ===================== Reglage manuel du decalage audio (cote spectateur) =====================
@@ -1198,7 +1219,7 @@ function startScreenStatsOverlay(pc, isRemote) {
   const rtpType = isRemote ? 'inbound-rtp' : 'outbound-rtp';
   let lowNetworkSamples = 0;
   let goodNetworkSamples = 0;
-  let preferFramerate = false;
+  let reduced = false;
 
   const update = async () => {
     let report;
@@ -1220,23 +1241,19 @@ function startScreenStatsOverlay(pc, isRemote) {
 
     const pair = candidatePairId && report.get(candidatePairId);
 
-    // Repli selon la vitesse REELLE du reseau (estimee par le navigateur), pas
-    // selon les images sautees : une scene chargee ou un saut dans le film en
-    // fait sauter quelques-unes meme sur une tres bonne connexion, et l'ancien
-    // repli s'y declenchait a tort puis restait bloque en 300x138. Ici :
-    // connexion < 0,8 Mbps pendant 10 s -> fluidite (resolution plus basse) ;
-    // revenue > 1,5 Mbps pendant 10 s -> retour a la pleine resolution.
+    // Definition selon la vitesse REELLE du reseau (estimee par le navigateur),
+    // pas selon les images sautees : une scene chargee ou un saut dans le film
+    // en fait sauter quelques-unes meme sur une tres bonne connexion.
+    // < 0,8 Mbps pendant 10 s -> 480p ; > 1,2 Mbps pendant 10 s -> 720p.
     const available = pair && pair.availableOutgoingBitrate;
     if (!isRemote && typeof available === 'number') {
       lowNetworkSamples = available < 800000 ? lowNetworkSamples + 1 : 0;
-      goodNetworkSamples = available > 1500000 ? goodNetworkSamples + 1 : 0;
-      const switchTo = !preferFramerate && lowNetworkSamples >= 5 ? true
-        : preferFramerate && goodNetworkSamples >= 5 ? false : null;
-      if (switchTo !== null) {
-        preferFramerate = switchTo;
+      goodNetworkSamples = available > 1200000 ? goodNetworkSamples + 1 : 0;
+      if (reduced ? goodNetworkSamples >= 5 : lowNetworkSamples >= 5) {
+        reduced = !reduced;
         const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
-        if (sender) limitVideoBitrate(sender, undefined, switchTo ? 'maintain-framerate' : 'maintain-resolution');
-        diag(switchTo ? 'partage-fluidite-privilegiee' : 'partage-pleine-resolution', { reseauKbps: Math.round(available / 1000) });
+        if (sender) limitVideoBitrate(sender, SCREEN_MAX_BITRATE, reduced ? SCREEN_REDUCED : SCREEN_FULL);
+        diag(reduced ? 'partage-definition-reduite' : 'partage-pleine-resolution', { reseauKbps: Math.round(available / 1000) });
       }
     }
 
