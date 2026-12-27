@@ -723,12 +723,18 @@ button.primary:hover { filter: brightness(1.08); box-shadow: 0 14px 30px -8px rg
 }
 
 /* ===== Chat ===== */
+/* A cote de la video, a la meme hauteur (mesuree par app.js) : les messages
+   defilent a l'interieur, la fenetre ne grandit jamais. */
 .chat-panel {
-  border-left: 1px solid var(--border);
+  align-self: start;
+  height: var(--chat-height, 400px);
+  margin: var(--chat-top, 18px) 18px 18px 0;
   display: flex;
   flex-direction: column;
   background: var(--panel);
-  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
 }
 
 .chat-panel-header {
@@ -1111,7 +1117,16 @@ button.primary:hover { filter: brightness(1.08); box-shadow: 0 14px 30px -8px rg
 
 @media (max-width: 860px) {
   .main-grid { grid-template-columns: 1fr; }
-  .chat-panel { border-left: none; border-top: 1px solid var(--border); height: 300px; }
+  .chat-panel { height: 300px; margin: 0 18px 18px; }
+
+  /* Une rangee a faire glisser : en grille, le chat se retrouvait tout en bas. */
+  .yt-results {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 170px;
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
 
   /* La barre du haut peut passer sur 2-3 lignes en portrait (salon + tabs +
      presence qui passent a la ligne faute de place) : sa hauteur totale

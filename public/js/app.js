@@ -409,6 +409,7 @@ const chatToggleBtn = document.getElementById('chat-toggle-btn');
 function setChatCollapsed(collapsed) {
   mainGrid.classList.toggle('chat-collapsed', collapsed);
   chatToggleBtn.classList.toggle('hidden', !collapsed);
+  if (!collapsed) chatMessages.scrollTop = chatMessages.scrollHeight; // sans effet tant qu'il est masque
 }
 
 document.getElementById('chat-close-btn').addEventListener('click', () => setChatCollapsed(true));
@@ -421,6 +422,20 @@ if (window.innerWidth <= 860) setChatCollapsed(true);
 // Image d'un GIF GIPHY a partir de son identifiant (verifie : lettres/chiffres).
 const gifUrl = (id) => `https://media.giphy.com/media/${id}/200w.webp`;
 const isGifId = (v) => typeof v === 'string' && /^[A-Za-z0-9]{1,40}$/.test(v);
+
+// Le chat garde exactement la hauteur de la video affichee, et s'aligne dessus.
+const chatPanel = document.getElementById('chat-panel');
+const videoFrames = ['yt-player-wrap', 'screen-viewer-streaming'].map((id) => document.getElementById(id));
+function fitChatToVideo() {
+  const frame = videoFrames.find((el) => el.offsetHeight > 0);
+  if (!frame) return; // aucun lecteur visible : on garde la derniere taille
+  const top = frame.getBoundingClientRect().top - mainGrid.getBoundingClientRect().top;
+  chatPanel.style.setProperty('--chat-height', `${frame.offsetHeight}px`);
+  chatPanel.style.setProperty('--chat-top', `${Math.max(0, top)}px`);
+}
+// Les panneaux aussi : un bouton qui apparait au-dessus deplace la video sans la redimensionner.
+const chatFitObserver = new ResizeObserver(fitChatToVideo);
+[...videoFrames, ...document.querySelectorAll('.platform-panel')].forEach((el) => chatFitObserver.observe(el));
 
 function renderChatMessage({ from, text, gif, ts }, self) {
   const div = document.createElement('div');
