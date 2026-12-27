@@ -163,6 +163,62 @@ async function searchGifs(query) {
   return ids;
 }
 
+// ===================== Recherche YouTube =====================
+// Meme principe que GIPHY : la cle YOUTUBE_API_KEY (Render) reste sur le
+// serveur. Google limite a 100 recherches par jour : elles sont gardees en
+// memoire. Sans mot cherche : videos populaires (hors de cette limite).
+// YOUTUBE_BASE_URL : seulement pour les tests (faux YouTube local).
+const YT_CACHE_MS = 60 * 60 * 1000;
+const YT_CACHE_MAX = 200;
+const ytCache = new Map(); // recherche -> { videos, until }
+
+async function youtubeApi(resource, params) {
+  const base = process.env.YOUTUBE_BASE_URL || 'https://www.googleapis.com';
+  const response = await fetch(`${base}/youtube/v3/${resource}?${new URLSearchParams(params)}`, {
+    headers: { 'X-goog-api-key': process.env.YOUTUBE_API_KEY },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) {
+    const { error } = await response.json().catch(() => ({}));
+    const reason = (error && error.errors && error.errors[0] && error.errors[0].reason) || '';
+    throw Object.assign(new Error(`YouTube a repondu ${response.status} ${reason}`), { quota: /quota|rateLimit/i.test(reason) || response.status === 429 });
+  }
+  const { items } = await response.json();
+  return Array.isArray(items) ? items : [];
+}
+
+// "PT1H2M3S" -> secondes (0 pour un direct).
+function isoDurationToSeconds(iso) {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(iso || '');
+  return m ? (Number(m[1] || 0) * 24 + Number(m[2] || 0)) * 3600 + Number(m[3] || 0) * 60 + Number(m[4] || 0) : 0;
+}
+
+async function searchYoutube(query) {
+  if (!process.env.YOUTUBE_API_KEY) return null;
+  const q = query.toLowerCase();
+  const cached = ytCache.get(q);
+  if (cached && Date.now() < cached.until) return cached.videos;
+  const wanted = { part: 'snippet,contentDetails,status', maxResults: '24' };
+  if (q) {
+    const found = await youtubeApi('search', { part: 'id', type: 'video', videoEmbeddable: 'true', safeSearch: 'moderate', maxResults: '24', q });
+    wanted.id = found.map((item) => item.id && item.id.videoId).filter(isVideoId).join(',');
+  } else {
+    Object.assign(wanted, { chart: 'mostPopular', regionCode: 'FR' });
+  }
+  const items = q && !wanted.id ? [] : await youtubeApi('videos', wanted);
+  const videos = items
+    .filter((v) => isVideoId(v.id) && v.snippet && !(v.status && v.status.embeddable === false))
+    .map((v) => ({
+      id: v.id,
+      title: String(v.snippet.title || ''),
+      channel: String(v.snippet.channelTitle || ''),
+      seconds: isoDurationToSeconds(v.contentDetails && v.contentDetails.duration),
+    }));
+  if (ytCache.size >= YT_CACHE_MAX) ytCache.delete(ytCache.keys().next().value); // la plus ancienne
+  ytCache.set(q, { videos, until: Date.now() + YT_CACHE_MS });
+  return videos;
+}
+
 // ===================== Journal des coupures =====================
 // Garde en memoire les derniers evenements de connexion (cote serveur et
 // remontes par les navigateurs) pour connaitre la cause exacte d'une coupure.
@@ -241,6 +297,7 @@ const RATE_LIMITS = {
   'diag-log': [30, 60 * 1000],
   reaction: [10, 5 * 1000],
   'gif-search': [20, 60 * 1000],
+  'yt-search': [10, 60 * 1000],
 };
 const DEFAULT_RATE_LIMIT = [100, 1000]; // large : la video envoie des rafales de candidats ICE
 
@@ -441,6 +498,18 @@ io.on('connection', (socket) => {
   // --- YouTube sync (real playback control via YouTube IFrame API) ---
   // time/playing : position et etat de lecture, pour qu'une personne qui
   // arrive en cours de video demarre au meme endroit.
+  on('yt-search', async ({ q }) => {
+    if (!currentRoom) return;
+    const query = String(q || '').trim().slice(0, 100);
+    try {
+      const videos = await searchYoutube(query);
+      socket.emit('yt-results', videos ? { q: query, videos } : { q: query, error: 'off' });
+    } catch (err) {
+      console.error('Recherche YouTube impossible:', err.message);
+      socket.emit('yt-results', { q: query, error: err.quota ? 'quota' : 'fail' });
+    }
+  });
+
   on('yt-load', ({ videoId, time, playing }) => {
     if (!currentRoom || !isVideoId(videoId)) return;
     socket.to(currentRoom).emit('yt-load', { videoId, time: isTime(time) ? time : 0, playing: playing !== false });

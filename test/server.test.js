@@ -289,6 +289,51 @@ test('GIF : recherche via GIPHY, cle jamais renvoyee au navigateur', async () =>
   }
 });
 
+test('YouTube : recherche via le serveur, gardee en memoire, quota signale', async () => {
+  const http = require('node:http');
+  const calls = [];
+  const fake = http.createServer((req, res) => {
+    const url = new globalThis.URL(req.url, 'http://x');
+    calls.push({ path: url.pathname, q: url.searchParams.get('q'), url: req.url, key: req.headers['x-goog-api-key'] });
+    res.setHeader('Content-Type', 'application/json');
+    if (url.searchParams.get('q') === 'trop') {
+      res.statusCode = 403;
+      return res.end(JSON.stringify({ error: { errors: [{ reason: 'quotaExceeded' }] } }));
+    }
+    if (url.pathname.endsWith('/search')) return res.end(JSON.stringify({ items: [{ id: { videoId: 'dQw4w9WgXcQ' } }, { id: { videoId: '../mauvais' } }] }));
+    res.end(JSON.stringify({ items: [
+      { id: 'dQw4w9WgXcQ', snippet: { title: 'Titre & <b>', channelTitle: 'Chaine' }, contentDetails: { duration: 'PT1H2M3S' }, status: { embeddable: true } },
+      { id: 'aaaaaaaaaaa', snippet: { title: 'Interdite' }, status: { embeddable: false } },
+    ] }));
+  });
+  await new Promise((r) => fake.listen(3995, r));
+  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    env: { ...process.env, PORT: '3996', YOUTUBE_API_KEY: 'cle-youtube', YOUTUBE_BASE_URL: 'http://localhost:3995' },
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  try {
+    await new Promise((resolve) => srv.stdout.on('data', (d) => { if (String(d).includes('running')) resolve(); }));
+    const s = io('http://localhost:3996', { forceNew: true, reconnection: false, transports: ['websocket'] });
+    sockets.push(s);
+    await once(s, 'connect');
+    const joined = once(s, 'joined');
+    s.emit('join-room', { roomId: 'YT1', name: 'a', clientId: 'alice-1234' });
+    await joined;
+    const ask = (q) => { const res = once(s, 'yt-results'); s.emit('yt-search', { q }); return res; };
+    const videos = [{ id: 'dQw4w9WgXcQ', title: 'Titre & <b>', channel: 'Chaine', seconds: 3723 }];
+    assert.deepStrictEqual(await ask('chat'), { q: 'chat', videos });
+    assert.deepStrictEqual(await ask('Chat'), { q: 'Chat', videos });
+    assert.strictEqual(calls.filter((c) => c.path.endsWith('/search')).length, 1); // la 2e vient de la memoire
+    assert.ok(calls.every((c) => c.key === 'cle-youtube' && !c.url.includes('cle-youtube')));
+    assert.deepStrictEqual(await ask(''), { q: '', videos });
+    assert.ok(calls.at(-1).url.includes('chart=mostPopular'));
+    assert.deepStrictEqual(await ask('trop'), { q: 'trop', error: 'quota' });
+  } finally {
+    srv.kill();
+    fake.close();
+  }
+});
+
 test('Metered : identifiant temporaire cree puis utilise a la place de la cle fixe', async () => {
   const http = require('node:http');
   const calls = [];

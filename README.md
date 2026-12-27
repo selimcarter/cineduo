@@ -7,7 +7,7 @@ Site pour regarder films et séries à deux, à distance : partage d'écran (Net
 - **Salons à 2 personnes** : créez un salon et partagez le lien. Le dernier salon est mémorisé : en rouvrant l'appli, « Rejoindre en tant que… » suffit (un code choisi à la main, ex. `NOUS2`, sert de salon permanent).
 - **Partage d'écran** (Netflix, Prime Video, ou n'importe quel site) : une seule personne partage son onglet, l'autre regarde en direct sans rien installer ni avoir de compte. Image 720p dès le départ, son du film en stéréo, réglage du décalage son/image côté spectateur (bouton 🔊, aussi en plein écran).
 - **Qualité du partage** : Économie (480p, moins de quota Metered), Normale (720p) ou Haute (1080p, seulement en connexion directe et rapide). Une pastille 🟢🟠🔴 indique à celui qui partage ce que l'autre voit réellement.
-- **YouTube** : lecture, pause et position synchronisées automatiquement ; une personne qui arrive reprend la vidéo au même endroit.
+- **YouTube** : recherche avec miniatures et vidéos populaires (ou lien collé) ; lecture, pause et position synchronisées automatiquement ; une personne qui arrive reprend la vidéo au même endroit.
 - **Caméra** : bulle déplaçable et redimensionnable, visible aussi en plein écran.
 - **Chat** : messages en temps réel, historique conservé sur l'appareil (100 derniers messages par salon).
 - **Réactions** : bouton 😀 sous la bulle caméra (50 émojis), l'emoji s'affiche par-dessus la vidéo chez les deux.
@@ -53,6 +53,7 @@ Sur l'offre gratuite, le serveur s'endort après 15 min sans personne connectée
 | `METERED_API_KEY` | Clé d'un identifiant TURN Metered : page **TURN Server → TURN Credentials → Add Credential → Show API Key**, valeur après `apiKey=` (ce n'est **pas** la Secret Key du compte). |
 | `METERED_SECRET_KEY` | *Optionnel.* Secret Key du compte Metered (page **Developers**). Le serveur crée alors des identifiants TURN temporaires (12 h, renouvelés toutes les 3 h) au lieu d'utiliser la clé fixe. |
 | `GIPHY_API_KEY` | *Optionnel.* Clé API GIPHY (compte gratuit sur developers.giphy.com → Create an App → API). Sans elle, le bouton GIF affiche « GIFs pas encore activés ». |
+| `YOUTUBE_API_KEY` | *Optionnel.* Clé Google Cloud limitée à **YouTube Data API v3** (gratuit, 100 recherches par jour). Sans elle, on peut seulement coller un lien YouTube. |
 | `ADMIN_TOKEN` | Mot de passe de la page `/admin/logs`. |
 
 Sans les variables Metered, le site utilise un relais TURN public gratuit (moins fiable). Le relais n'est utilisé que si la connexion directe entre les deux appareils échoue ; ses identifiants ne sont donnés qu'aux personnes qui entrent dans un salon.

@@ -62,16 +62,18 @@
 
       <!-- Panneau YouTube -->
       <div id="panel-youtube" class="platform-panel active">
-        <div class="yt-controls">
-          <input id="yt-url-input" type="text" data-i18n-placeholder="yt.urlPlaceholder" placeholder="Collez une URL ou un ID YouTube...">
-          <button id="yt-load-btn" data-i18n="yt.load">Charger</button>
-        </div>
+        <form class="yt-controls" id="yt-form">
+          <input id="yt-url-input" type="search" data-i18n-placeholder="yt.urlPlaceholder" placeholder="Rechercher sur YouTube, ou coller un lien..." maxlength="300" autocomplete="off">
+          <button type="submit" data-i18n="yt.load">Rechercher</button>
+        </form>
         <div id="yt-player-wrap">
           <div id="yt-player"></div>
           <div id="yt-placeholder" class="placeholder">
-            <p data-i18n-html="yt.placeholderHtml">Collez un lien YouTube ci-dessus pour commencer.<br>La lecture, la pause et le deplacement dans la video seront synchronises automatiquement.</p>
+            <p data-i18n-html="yt.placeholderHtml">Cherchez une video YouTube ci-dessus, ou collez un lien.<br>La lecture, la pause et le deplacement dans la video seront synchronises automatiquement.</p>
           </div>
         </div>
+        <h2 class="yt-results-title" id="yt-results-title" aria-live="polite"></h2>
+        <div class="yt-results" id="yt-results"></div>
       </div>
 
       <!-- Panneau Streaming (partage d'ecran generique : Netflix, Prime Video, ou tout autre site/appli video) -->
